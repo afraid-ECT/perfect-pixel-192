@@ -86,7 +86,7 @@
           <input id="refine" type="range" min="0" max="50" value="25" />
           <em id="refineNum">25%</em>
         </label>
-        <label class="row check"><input id="forceGrid" type="checkbox" checked> 强制等距网格（自动优先方格）</label>
+        <label class="row check"><input id="forceGrid" type="checkbox" checked> 等距方格，保持原图比例</label>
         <label class="row check">
           <input id="fixSquare" type="checkbox" disabled />
           <span>输出宽高差 1 格时对齐（关闭等距后可用）</span>
@@ -179,6 +179,7 @@
         </div>
         <p class="hint" id="urlHint">跨域图片需要该站点允许读取，否则请改用拖拽或粘贴。</p>
       </section>
+      <footer class="hint">Perfect Pixel 192 · v<span id="localVersion">1.1.2</span> <button class="btn" type="button" id="checkVersion">检查更新</button> <span id="versionStatus" aria-live="polite"></span></footer>
     </aside>
   </main>
 

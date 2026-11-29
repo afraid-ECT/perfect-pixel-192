@@ -1,4 +1,8 @@
 const messages = {
+  "检查更新": "Check for updates",
+  "已是最新版本": "Up to date",
+  "暂时无法检查更新": "Update check unavailable",
+  "有更新可用 · {0}": "Update available · {0}",
   "Perfect Pixel 192 — 完美像素还原": "Perfect Pixel 192 — Pixel art editor",
   "识别格宽 · 纯色还原 · 无插值放大": "Detect grids · Sample colors · Scale with nearest neighbor",
   "192px 原生支持": "192 px support",
@@ -21,7 +25,7 @@ const messages = {
   "纵向格数": "Rows",
   "精修强度": "Refinement",
   "输出宽高差 1 格时对齐（关闭等距后可用）": "Square up outputs that differ by one cell (available with even spacing off)",
-  "强制等距网格（自动优先方格）": "Use an evenly spaced grid (prefer square cells in auto mode)",
+  "等距方格，保持原图比例": "Square grid, preserve image proportions",
   "大图精校 · 上限 2048 格": "High precision · up to 2048 cells",
   "这里填写采样格数。要导出 192×224 的 4×4 色块，请填 48×56，并在「输出与导出」选择 192×224。": "Set the sampling grid here. For 4×4 blocks in a 192×224 PNG, enter 48×56 and select 192×224 under Export size.",
   "重新检测": "Detect again",
