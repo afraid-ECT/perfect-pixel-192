@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { analyze } from '../core.js';
+import { analyze, fitNearest } from '../core.js';
 
 const width = 120;
 const height = 112;
@@ -40,4 +40,22 @@ const squared = analyze(img, {gridW: 10, gridH: 11, forceGrid: false, fixSquare:
 assert.deepEqual([squared.outW, squared.outH, squared.squared], [10, 10, true]);
 const evenlySpaced = analyze(img, {gridW: 10, gridH: 11, forceGrid: true, fixSquare: true});
 assert.deepEqual([evenlySpaced.outW, evenlySpaced.outH, evenlySpaced.squared], [10, 11, false]);
-console.log('PASS: automatic equal spacing uses the finer common cell size, manual counts remain exact');
+
+const portrait = {width: 318, height: 319, data: new Uint8ClampedArray(318 * 319 * 4)};
+for (let y = 0; y < portrait.height; y++) {
+  for (let x = 0; x < portrait.width; x++) {
+    portrait.data.set([x % 256, y % 256, (x + y) % 256, 255], (y * portrait.width + x) * 4);
+  }
+}
+const settings = {forceGrid: true, fitManualGrid: true, sample: 'center', gridW: 81, gridH: 97};
+const portraitResult = analyze(portrait, settings);
+assert.deepEqual([portraitResult.gridW, portraitResult.gridH, portraitResult.outW, portraitResult.outH], [81, 97, 81, 97]);
+assert.deepEqual(portraitResult.contentRect, {x: 0, y: 8, width: 81, height: 81});
+const squareContent = analyze(portrait, {...settings, gridH: 81}).image;
+const rowBytes = portraitResult.outW * 4;
+assert.equal(portraitResult.image.data.slice(0, 8 * rowBytes).some(Boolean), false);
+assert.deepEqual(portraitResult.image.data.slice(8 * rowBytes, 89 * rowBytes), squareContent.data);
+assert.equal(portraitResult.image.data.slice(89 * rowBytes).some(Boolean), false);
+assert.deepEqual(fitNearest(squareContent, 81, 97), portraitResult.image);
+assert.equal(fitNearest(squareContent,81,81), squareContent);
+console.log('PASS: automatic square grids, manual 81×97 proportion-preserving sampling, and exact-size exports');

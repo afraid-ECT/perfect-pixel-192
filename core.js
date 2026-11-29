@@ -1046,6 +1046,16 @@ export function analyze(img, opts = {}) {
       gridH = Math.max(1, Math.round(h / cell));
     }
   }
+  const frameW = gridW, frameH = gridH;
+  let contentRect;
+  if (o.forceGrid && o.fitManualGrid && o.gridW > 0 && o.gridH > 0) {
+    const fit = fitImageRect(w, h, frameW, frameH);
+    if (fit.width !== frameW || fit.height !== frameH) {
+      contentRect = fit;
+      gridW = fit.width;
+      gridH = fit.height;
+    }
+  }
   const cellW = w / gridW;
   const cellH = h / gridH;
 
@@ -1150,13 +1160,14 @@ export function analyze(img, opts = {}) {
   }
 
   const palette = paletteOf(result, 64);
+  if (contentRect) result = placeImage(result, frameW, frameH, contentRect);
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return {
     image: result,
     xs,
     ys,
-    gridW,
-    gridH,
+    gridW: frameW,
+    gridH: frameH,
     cellW,
     cellH,
     outW: result.width,
@@ -1169,6 +1180,7 @@ export function analyze(img, opts = {}) {
     palette,
     cleaned,
     speckles,
+    ...(contentRect ? {contentRect} : {}),
     ...(subjectAmbiguous?{subjectAmbiguous}:{}),
     ...straightStats,
     ms: Math.round(t1 - t0),
@@ -1586,6 +1598,31 @@ export function scaleNearest(img, nw, nh) {
     }
   }
   return { data: out, width: nw, height: nh };
+}
+
+/** Fit content into the requested pixel canvas, with centered transparent margins. */
+export function fitImageRect(width, height, frameW, frameH) {
+  const scale = Math.min(frameW / width, frameH / height);
+  const w = Math.min(frameW, Math.max(1, Math.round(width * scale)));
+  const h = Math.min(frameH, Math.max(1, Math.round(height * scale)));
+  return {x: Math.floor((frameW - w) / 2), y: Math.floor((frameH - h) / 2), width: w, height: h};
+}
+
+function placeImage(img, width, height, {x, y}) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const rowBytes = img.width * 4;
+  for (let row = 0; row < img.height; row++) {
+    data.set(img.data.subarray(row * rowBytes, (row + 1) * rowBytes), ((y + row) * width + x) * 4);
+  }
+  return {data, width, height};
+}
+
+export function fitNearest(img, width, height) {
+  if (width === img.width && height === img.height) return img;
+  const rect = fitImageRect(img.width, img.height, width, height);
+  const content = rect.width === img.width && rect.height === img.height
+    ? img : scaleNearest(img, rect.width, rect.height);
+  return rect.width === width && rect.height === height ? content : placeImage(content, width, height, rect);
 }
 
 /** 整数倍放大（像素完美）；非整除时退回最近邻。 */

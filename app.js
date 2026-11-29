@@ -1,6 +1,6 @@
 /* Perfect Pixel 192 — editor UI */
 
-import { analyze, countColors, scaleNearest } from './core.js';
+import { analyze, countColors, fitImageRect, fitNearest } from './core.js';
 
 import { initializeLanguage } from './i18n.js';
 
@@ -242,7 +242,7 @@ async function loadImage(source, name = '') {
     ctx.drawImage(bmp, 0, 0);
     const src = ctx.getImageData(0, 0, c.width, c.height);
     const tab = {id:++serial, parent:active, history:[], strokes:[], canvasHistory:[], nextLayer:1, bitmap:bmp, src, name,
-      settings:{...settings(), edits:[],stack:[{id:0,name:"采样层",visible:true}],layerId:0}, view:{panX:0,panY:0,zoom:1,grid:state.grid,wipe:100}};
+      checkDetectedGrid:true, settings:{...settings(), mode:"auto", edits:[],stack:[{id:0,name:"采样层",visible:true}],layerId:0}, view:{panX:0,panY:0,zoom:1,grid:state.grid,wipe:100}};
     canvases.push(tab);
     activate(tab);
     $('#empty').hidden = true;
@@ -272,17 +272,27 @@ function reprocess(recordHistory = true) {
       if (state.mode === 'manual') {
         opts.gridW = gw;
         opts.gridH = gh;
+        opts.fitManualGrid = true;
       } else {
         opts.gridW = 0;
         opts.gridH = 0;
       }
       base = analyze(state.src, opts);
+      if (owner.checkDetectedGrid && state.mode === 'auto') {
+        owner.checkDetectedGrid = false;
+        if (!state.opts.largeGrid && Math.max(base.gridW, base.gridH) > 512) {
+          state.opts.largeGrid = true;
+          owner.settings.opts.largeGrid = true;
+          syncLargeGrid(true);
+        }
+      }
       if (opts.sample2) {
         const first = base;
         const grid = {gridW:first.image.width, gridH:first.image.height, refine:0, fixSquare:false};
         const second = analyze(first.image, {...opts, sample:opts.sample2, ...grid});
         base = {...second, xs:first.xs, ys:first.ys, cellW:first.cellW, cellH:first.cellH,
           gridW:first.gridW, gridH:first.gridH, method:first.method, confidence:first.confidence,
+          contentRect:first.contentRect,
           ms:first.ms+second.ms};
       }
       applyEdits();
@@ -302,14 +312,16 @@ function reprocess(recordHistory = true) {
 
 function measure() {
   const box = $('#dz').getBoundingClientRect();
-  const { width: W, height: H } = state.src;
+  const W = state.src.width;
+  const img = state.res?.image;
+  const H = img ? W * img.height / img.width : state.src.height;
   const availW = Math.max(80, box.width - 26);
   const availH = Math.max(80, box.height - 26);
   state.fit = Math.min(availW / W, availH / H);
   const scale = Math.max(0.04, Math.min(state.fit, 24));
   return {
-    w: Math.max(1, Math.round(W * scale)),
-    h: Math.max(1, Math.round(H * scale)),
+    w: W * scale,
+    h: H * scale,
   };
 }
 
@@ -329,16 +341,22 @@ function renderAll() {
   if (!state.src) return;
   const { w, h } = measure();
   state.disp = { w, h };
+  const img = state.res?.image;
 
   const srcCtx = sizeCanvas($('#cvSrc'), w, h);
   srcCtx.clearRect(0, 0, w, h);
-  srcCtx.drawImage(state.bitmap, 0, 0, w, h);
+  const frame = img ? state.res.contentRect ?? {x:0,y:0,width:img.width,height:img.height} : {x:0,y:0,width:w,height:h};
+  const unit = img ? w / img.width : 1;
+  const availableW = frame.width * unit, availableH = frame.height * unit;
+  const scale = Math.min(availableW / state.src.width, availableH / state.src.height);
+  const srcW = state.src.width * scale, srcH = state.src.height * scale;
+  srcCtx.drawImage(state.bitmap, frame.x * unit + (availableW - srcW) / 2,
+    frame.y * unit + (availableH - srcH) / 2, srcW, srcH);
 
   const resultCanvas = $('#cvRes');
   resultCanvas.style.width = w+'px';
   resultCanvas.style.height = h+'px';
   if (state.res && resultKey !== state.key) {
-    const img = state.res.image;
     resultCanvas.width = img.width;
     resultCanvas.height = img.height;
     resultCanvas.getContext('2d').putImageData(
@@ -351,7 +369,7 @@ function renderAll() {
   const guide = $('#guideGrid');
   guide.style.display = state.grid && state.res ? 'block' : 'none';
   if (state.grid && state.res) {
-    const {gridW, gridH} = state.res;
+    const {width:gridW, height:gridH} = img;
     guide.style.width = w+'px';
     guide.style.height = h+'px';
     const key = gridW+'x'+gridH;
@@ -366,7 +384,6 @@ function renderAll() {
     }
   }
 
-  const img=state.res?.image;
   if(img) {
     const d=drawing;
     gridCtx.save(); gridCtx.scale(w/img.width,h/img.height);
@@ -529,10 +546,11 @@ function selectedPath() {
   return sel && img && sel.w===img.width && sel.h===img.height ? selectionPath(sel.points) : null;
 }
 
-function recordPixels(pixels,color) {
-  if (!pixels.length || !stack.find(l=>l.id===layerId)?.visible) return;
+function recordPixels(pixels,color,trimExport=false) {
+  if ((!pixels.length && !trimExport) || !stack.find(l=>l.id===layerId)?.visible) return;
+  if (!pixels.length && (state.res.exportImage || !state.res.image.data.some((v,i)=>i%4===3 && v===0))) return;
   const {width:w,height:h} = state.res.image;
-  const stroke={id:layerId,w,h,pixels,color};
+  const stroke={id:layerId,w,h,pixels,color,trimExport};
   layers.push(stroke);
   rememberCanvas({stroke});
   applyEdits(); state.key++; renderAll();
@@ -618,7 +636,7 @@ function removeBackground() {
     pixels=[];
     for(let i=0;i<img.width*img.height;i++) if(!ctx.isPointInPath(path,i%img.width+.5,Math.floor(i/img.width)+.5)) pixels.push(i);
   } else pixels=exterior(img);
-  recordPixels(pixels,[0,0,0,0]);
+  recordPixels(pixels,[0,0,0,0],document.body.dataset.samplingPage !== 'scene');
   $('#maskNote').textContent='已清除 '+pixels.length+' 格，可撤销。';
 }
 
@@ -852,6 +870,9 @@ function updateDiag() {
     addNote('检测到近似正方形，已按 fix_square 规则补齐对齐。', '');
   }
   if (r.method === 'manual') {
+    if (r.contentRect) {
+      addNote(`保留原图比例，采样为 ${r.contentRect.width}×${r.contentRect.height}，透明边补齐到 ${r.outW}×${r.outH}。`, 'ok');
+    }
     if (r.gridW > W || r.gridH > H) {
       addNote('指定格数超过输入像素数，采样无法增加细节。若要放大，请调整导出尺寸。','warn');
     } else if (r.gridW === W && r.gridH === H) {
@@ -887,28 +908,54 @@ function setUrlHint(text, bad) {
 
 /* --------------------------------------------------------------- 导出 */
 
+function exportSource() {
+  const result = state.res, img = result.image;
+  if (result.exportImage) return result.exportImage;
+  if (!layers.some(s => s.trimExport && s.w === img.width && s.h === img.height &&
+      stack.some(l => l.visible && l.id === s.id))) return img;
+  let left = img.width, right = -1, top = img.height, bottom = -1;
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
+      if (!img.data[(y * img.width + x) * 4 + 3]) continue;
+      left = Math.min(left,x); right = Math.max(right,x);
+      top = Math.min(top,y); bottom = y;
+    }
+  }
+  const width = Math.max(1,right-left+1), height = Math.max(1,bottom-top+1);
+  const data = new Uint8ClampedArray(width*height*4);
+  if (right >= 0) for (let y=0; y<height; y++) {
+    const start = ((top+y)*img.width+left)*4;
+    data.set(img.data.subarray(start,start+width*4),y*width*4);
+  }
+  return result.exportImage = {width,height,data};
+}
+
 function targetDimensions() {
-  const img = state.res.image;
+  const img = exportSource();
   let width = img.width, height = img.height;
   if (state.target === 'input') ({width,height} = state.src);
   else if (state.target === '192x224') { width=192; height=224; }
   else if (state.target !== 'one') width=height=Number(state.target);
   const factor=width/img.width;
-  return {width,height,label:`${width}x${height}`,factor,exact:Number.isInteger(factor) && factor===height/img.height};
+  const content = fitImageRect(img.width,img.height,width,height);
+  return {width,height,content,label:`${width}x${height}`,factor,exact:Number.isInteger(factor) && factor===height/img.height};
 }
 
 function currentTarget() {
-  const t = targetDimensions(), img = state.res.image;
-  const image = t.width===img.width && t.height===img.height ? img : scaleNearest(img,t.width,t.height);
+  const t = targetDimensions(), img = exportSource();
+  const image = fitNearest(img,t.width,t.height);
   return {...t,image};
 }
 
 function updateTargetHint() {
   if (!state.res) return;
   const t = targetDimensions();
-  const img = state.res.image;
+  const img = exportSource();
   const el = $('#targetHint');
-  if (t.exact) {
+  if (t.content.width !== t.width || t.content.height !== t.height) {
+    el.textContent = `${img.width}×${img.height} → ${t.content.width}×${t.content.height}，居中补透明至 ${t.label}。`;
+    el.classList.remove('bad');
+  } else if (t.exact) {
     el.textContent = `${img.width}×${img.height} → ${t.label}，${Number.isInteger(t.factor) ? `${t.factor} 倍` : `${t.factor.toFixed(2)} 倍`}最近邻放大：每个像素块内部纯色，无插值。`;
     el.classList.remove('bad');
   } else {
@@ -1021,6 +1068,10 @@ function bind() {
     for (const b of $('#modeSeg').children) b.classList.toggle('on', b === btn);
     $('#manualBox').hidden = state.mode !== 'manual';
     if (state.res) {
+      if (state.mode === 'manual' && Math.max(state.res.gridW,state.res.gridH)>512) {
+        state.opts.largeGrid = true;
+        syncLargeGrid(true);
+      }
       $('#gridW').value = state.res.gridW;
       $('#gridH').value = state.res.gridH;
       if (state.opts.gridRatio) state.opts.gridRatio = state.res.gridW / state.res.gridH;
@@ -1337,6 +1388,30 @@ function boot() {
   $('#inkTransparency').oninput = e => useBrush(Math.round(255*(100-Number(e.target.value))/100));
   useBrush(255);
   bind();
+  const version = isExt ? chrome.runtime.getManifest().version : $('#localVersion').textContent;
+  $('#localVersion').textContent = version;
+  $('#checkVersion').onclick = async () => {
+    const button = $('#checkVersion'), status = $('#versionStatus');
+    button.disabled = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),8000);
+    try {
+      const response = await fetch('https://api.github.com/repos/afraid-ECT/perfect-pixel-192/releases/latest',{signal:controller.signal, credentials:'omit'});
+      if (!response.ok) throw Error();
+      const tag = (await response.json()).tag_name;
+      if (typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) throw Error();
+      const local = version.split('.').map(Number), remote = tag.replace(/^v/,'').split('.').map(Number);
+      const index = remote.findIndex((n,i) => n !== local[i]);
+      if (index >= 0 && remote[index] > local[index]) {
+        const link = document.createElement('a');
+        link.href = 'https://github.com/afraid-ECT/perfect-pixel-192/releases/latest';
+        link.target = '_blank'; link.rel = 'noopener';
+        link.textContent = '有更新可用 · '+tag;
+        status.replaceChildren(link);
+      } else status.textContent = '已是最新版本';
+    } catch { status.textContent = '暂时无法检查更新'; }
+    finally { clearTimeout(timeout); button.disabled = false; }
+  };
   $('#tone').oninput = () => { suggestions(); previewTone(); };
   $('#light').oninput = $('#opacity').oninput = previewTone;
   $('#wheel').onpointerdown = e => { if (e.target.closest("button")) return; e.currentTarget.setPointerCapture(e.pointerId); wheelPick(e); };
